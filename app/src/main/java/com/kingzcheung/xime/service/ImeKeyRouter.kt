@@ -4065,6 +4065,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         t9SelectedCandidatePinyin = candidatePinyin ?: ""
                     )
                 } else {
+                    // 这一段已经选定、组合继续：笔画条件必须清掉，否则会接着筛下一段（12-28 用户）。
+                    auxCode.resetAfterSettle()
                     service.updateUI()
                 }
             }
@@ -4649,6 +4651,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (service.japaneseInputController.commit(globalIndex)) return
             val resolved = if (refined == null) globalIndex
                 else refinedTapIndex(snapshot, globalIndex, true, refined) ?: return
+            // 笔画筛着第一个字：展开页点选和候选栏同一条规则，只定这个词覆盖的一段。
+            if (auxCode.hasFirstCodes() &&
+                service.rimeEngine.settleCandidateAtRevision(expandedCandidate.text, snapshot.engineRevision) != null) {
+                auxCode.resetAfterSettle()
+                withEditor { service.updateUI() }
+                return
+            }
             val selection = service.rimeEngine.selectCandidateAtRevision(resolved, refined ?: snapshot.engineRevision, global = true) ?: return
             val glideEntry = service.candidateTransform.glideAlternatives.entry
             service.candidateTransform.glideAlternatives.clear()
@@ -4666,7 +4675,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     withEditor { requestWordsSchemeNextWords() }
                 }
             } else {
-                // 引擎未产生 commit（选中后继续组句的多段场景）：刷新组合态
+                // 引擎未产生 commit（选中后继续组句的多段场景）：这一段已选定，笔画条件要清掉，
+                // 否则会继续筛下一段（12-28 用户：展开页选完 ii，笔画还作用在 ui 上）。
+                auxCode.resetAfterSettle()
                 withEditor {
                     service.updateUI()
                 }
