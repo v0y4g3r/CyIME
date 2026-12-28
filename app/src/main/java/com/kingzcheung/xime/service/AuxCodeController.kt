@@ -235,10 +235,16 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
     /** 自动笔画筛选正筛着段首第一个字：这时点候选只定这一个字，不再整句上屏。 */
     fun hasFirstCodes(): Boolean = session.hasFirstCodes()
 
-    /** 定完一个字：笔画条件清掉，标签跟着去掉，下一笔重新从新的段首算。 */
+    /**
+     * 定完一段：笔画条件清掉，标签跟着去掉，下一笔重新从新的段首算。
+     *
+     * 必须同时把引擎里的 cyime_aux 清掉：已选定段留在 input 里，段首条件的 `Holds` 仍成立，
+     * 引擎会拿它继续筛**下一段**的候选（12-28 用户：ii 筛完上屏，笔画继续作用到 ui 上）。
+     */
     fun resetAfterSettle() {
         if (session.isEmpty && !open && !padOpen) return
         session.reset()
+        service.rimeEngine.clearAuxCode()
         refreshState()
     }
 
