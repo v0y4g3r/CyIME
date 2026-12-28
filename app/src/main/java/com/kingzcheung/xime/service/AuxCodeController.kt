@@ -232,6 +232,16 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
     /** 当前组合是否挂着有效的辅助码筛选条件（供九键滑行备选等跳过未筛同音词）。 */
     fun hasActiveConditions(): Boolean = !session.isEmpty
 
+    /** 自动笔画筛选正筛着段首第一个字：这时点候选只定这一个字，不再整句上屏。 */
+    fun hasFirstCodes(): Boolean = session.hasFirstCodes()
+
+    /** 定完一个字：笔画条件清掉，标签跟着去掉，下一笔重新从新的段首算。 */
+    fun resetAfterSettle() {
+        if (session.isEmpty && !open && !padOpen) return
+        session.reset()
+        refreshState()
+    }
+
     private fun hasActiveOrQueuedComposition(): Boolean =
         service.candidateState.value.isComposing || !service.rimeEngine.readQueuedInput().isNullOrEmpty()
 
@@ -465,11 +475,16 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
             key == BACK -> { session.backspace(input); return true }
             key.startsWith(STROKE_FILTER_PREFIX) -> {
                 val stroke = key.removePrefix(STROKE_FILTER_PREFIX).singleOrNull()?.uppercaseChar() ?: return true
-                session.addStrokeAtEnd(input, stroke)
+                // 从左往右筛：键上划的笔画落在段首第一个字（引擎的 `^`），不再固定落在输入末尾那个字。
+                session.addStrokeFirst(input, stroke)
                 return true
             }
             key.startsWith(PAD_PREFIX) -> {
                 val code = key.removePrefix(PAD_PREFIX).singleOrNull() ?: return true
+                // 没按「辅」、直接点候选页底的笔画行：和键上划笔画是同一条自动路径，也筛段首第一个字。
+                // 按了「辅」才开的那条小键盘（session.isOpen）照旧补在当位置，不改。
+                if (!session.isOpen && code in "hspnz" && strokeOn() &&
+                    session.addStrokeFirst(input, code.uppercaseChar())) return true
                 if (!session.isOpen) session.toggle(input)
                 when {
                     code in "hspnz" && strokeOn() -> session.add(code.uppercaseChar())

@@ -8,6 +8,8 @@ package com.kingzcheung.xime.rime
  * 各位置算出“哪些字对得上”（[AuxCodeTables]）后交给引擎（RimeEngine.setAuxCode），引擎在造句、词、单字里只查集合。
  *
  * 每条条件的码记成一串：小写字母 = 形码，H S P N Z = 横竖撇点折，1–5 = 声调（5 轻声）。
+ * 落点有两种：正常的输入偏移（按在那个字后面补码），和 [FIRST]——段首第一个字，引擎那边是 `^` 规则。
+ * 自动的笔画筛选（键上划、候选页笔画行）走 [FIRST]，从头一个字往右筛，不再固定在输入末尾。
  * 退格先退辅助码；删到条件前面（或换了一段输入）条件就没了，和引擎同一条规则（[prune]）。
  */
 internal class AuxCodeSession {
@@ -36,8 +38,13 @@ internal class AuxCodeSession {
     fun prune(input: String): Boolean {
         if (isEmpty) return false
         if (input.isEmpty()) { reset(); return true }
-        val holds = { offset: Int -> offset in 1..input.length && offset <= snapshot.length &&
-            input.regionMatches(0, snapshot, 0, offset) }
+        val holds = { offset: Int ->
+            // 段首条件按整串输入算：追加字母可能把两个音节并成一个（xi+an→xian），前半段的字位会跟着变。
+            // 和引擎的 CyimeAuxQuery::Holds 同一条规则。
+            if (offset == FIRST) input == snapshot
+            else offset in 1..input.length && offset <= snapshot.length &&
+                input.regionMatches(0, snapshot, 0, offset)
+        }
         val before = conditions.size
         conditions.removeAll { !holds(it.offset) }
         var changed = conditions.size != before
@@ -132,6 +139,25 @@ internal class AuxCodeSession {
         return true
     }
 
+    /**
+     * 笔画筛选（自动路径）筛「段首第一个字」：引擎的 `^` 规则，不再固定筛输入末尾那个字。
+     * 和 [addStrokeAtEnd] 的差别只在落点——这条完全不碰偏移，所以不会因为各候选分段不同而对不上。
+     */
+    fun addStrokeFirst(input: String, stroke: Char): Boolean {
+        if (stroke !in "HSPNZ" || input.isEmpty()) return false
+        prune(input)
+        // 按了「辅」：落点已经点在输入末尾，照它的意思补在那条上，不挪到段首。
+        if (openOffset == input.length) return add(stroke)
+        if (openOffset != null) close()
+        autoClosedOffset = null
+        snapshot = input
+        put(FIRST, codesAt(FIRST) + stroke)
+        return true
+    }
+
+    /** 段首那条有没有码：自动笔画筛选正在筛第一个字。 */
+    fun hasFirstCodes(): Boolean = conditions.any { it.offset == FIRST && it.codes.isNotEmpty() }
+
     /** 开着的那条还没补任何码。 */
     fun openCodesEmpty(): Boolean = openOffset?.let { codesAt(it).isEmpty() } ?: false
 
@@ -140,10 +166,14 @@ internal class AuxCodeSession {
     fun shapeCountAtEnd(input: String): Int =
         if (input.isEmpty()) 0 else codesAt(input.length).count(::isShape)
 
-    /** 退格：开着的那条先退一个码，退空就收起；没开着时只退正好在输入结尾的那条。没东西可退返回 false，退格照常删拼音。 */
+    /** 退格：开着的那条先退一个码，退空就收起；没开着时先退输入末尾那条，再退段首那条。没东西可退返回 false，退格照常删拼音。 */
     fun backspace(input: String): Boolean {
         prune(input)
-        val offset = openOffset ?: input.length.takeIf { end -> conditions.any { it.offset == end } } ?: return false
+        val offset = openOffset
+            ?: input.length.takeIf { end -> conditions.any { it.offset == end } }
+            // 自动笔画筛选那条不在输入末尾，没有末尾条件时就退它。
+            ?: FIRST.takeIf { conditions.any { c -> c.offset == FIRST } }
+            ?: return false
         val current = codesAt(offset)
         if (current.isEmpty()) {
             if (openOffset == offset) { close(); return true }
@@ -174,21 +204,29 @@ internal class AuxCodeSession {
             if (c.codes.isEmpty()) continue
             val chars = allowed(c.codes) ?: continue
             if (isNotEmpty()) append('\n')
-            append(c.offset).append('\t').append(chars)
+            if (c.offset == FIRST) append('^') else append(c.offset)
+            append('\t').append(chars)
         }
     }
 
-    /** 候选栏拼音后面显示的：辅 ky·丶ˋ，开着的那条后面加 _。 */
+    /** 候选栏拼音后面显示的：辅 ky·丶ˋ，开着的那条后面加 _；筛段首（自动笔画筛选）的那条前面加「首」。 */
     fun label(): String {
         if (isEmpty) return ""
         val parts = conditions.filter { it.codes.isNotEmpty() || it.offset == openOffset }.map { c ->
-            c.codes.map(::glyph).joinToString("") + if (c.offset == openOffset) "_" else ""
+            (if (c.offset == FIRST) "首" else "") +
+                c.codes.map(::glyph).joinToString("") + if (c.offset == openOffset) "_" else ""
         }.toMutableList()
         if (openOffset != null && conditions.none { it.offset == openOffset }) parts += "_"
         return if (parts.isEmpty()) "" else "辅 " + parts.joinToString("·")
     }
 
     companion object {
+        /**
+         * 段首那个字：自动笔画筛选的落点。引擎把它当 `^` 规则（这个段开头的词/句的第一个字），不是输入里的某个偏移，
+         * 所以不带坐标、不随候选分段变化；第一个字定下来以后剩下的编码从下一个字开始，它自然指向下一个。
+         */
+        const val FIRST: Int = 0
+
         // 只在会话中用全角标记合并键点按，不能与精确左滑、笔画大写码混淆。
         fun isShape(code: Char) = code in 'a'..'z' || code in 'ａ'..'ｚ'
         fun mergedShape(letter: Char) = 'ａ' + (letter - 'a')

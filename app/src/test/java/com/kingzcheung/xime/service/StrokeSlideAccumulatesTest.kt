@@ -19,7 +19,7 @@ class StrokeSlideAccumulatesTest {
         val session = AuxCodeSession()
         for (stroke in strokes) {
             if (AuxCodeController.dropsWhenAuxOff(session, open = false, padOpen = false, layoutAllowsStrokes)) session.reset()
-            session.addStrokeAtEnd(input, stroke)
+            session.addStrokeFirst(input, stroke)
         }
         return session
     }
@@ -27,18 +27,21 @@ class StrokeSlideAccumulatesTest {
     @Test
     fun `slid strokes add up when no aux code switch is on`() {
         val session = drawWithAuxOff("shi", "HSP")
-        assertEquals(listOf(AuxCodeSession.Condition(3, "HSP")), session.conditions())
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "HSP")), session.conditions())
     }
 
     @Test
-    fun `typing more pinyin keeps the strokes already drawn on earlier syllables`() {
+    fun `typing more pinyin drops the strokes because they sit on the first character`() {
+        // 自动笔画筛选 12-28 起从左往右：条件挂在段首第一个字（引擎的 `^`）。
+        // 段首按整串输入算（追加字母可能把 xi+an 并成 xian，字位会变），所以接着打拼音时条件失效。
         val session = AuxCodeSession()
-        session.addStrokeAtEnd("shi", 'H')
-        // 接着打 jian：字母键进来也先问一遍，笔画条件不能被清。
+        session.addStrokeFirst("shi", 'H')
         assertFalse(AuxCodeController.dropsWhenAuxOff(session, open = false, padOpen = false, strokeFilterAvailable = true))
-        session.prune("shijian")
-        session.addStrokeAtEnd("shijian", 'S')
-        assertEquals(listOf(AuxCodeSession.Condition(3, "H"), AuxCodeSession.Condition(7, "S")), session.conditions())
+        assertTrue(session.prune("shijian"))
+        assertTrue(session.isEmpty)
+        // 整句打完再划，全部落在第一个字上。
+        session.addStrokeFirst("shijian", 'S')
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "S")), session.conditions())
     }
 
     @Test
@@ -48,12 +51,16 @@ class StrokeSlideAccumulatesTest {
         val shape = AuxCodeSession().apply { toggle("shi"); add('l'); close() }
         assertTrue(AuxCodeController.dropsWhenAuxOff(shape, open = false, padOpen = false, strokeFilterAvailable = true))
         val tone = AuxCodeSession().apply { toggle("shi"); add('4'); close() }
+        assertEquals("只开了笔画筛选时，键上划的笔画要留着", false,
+            AuxCodeController.dropsWhenAuxOff(AuxCodeSession().apply { addStrokeFirst("shi", 'H') },
+                open = false, padOpen = false, strokeFilterAvailable = true))
         assertTrue(AuxCodeController.dropsWhenAuxOff(tone, open = false, padOpen = false, strokeFilterAvailable = true))
     }
 
     @Test
     fun `strokes go when the layout cannot filter by strokes`() {
         // 英文、不支持辅助码的布局：照旧清掉。
-        assertEquals(listOf(AuxCodeSession.Condition(3, "P")), drawWithAuxOff("shi", "HSP", layoutAllowsStrokes = false).conditions())
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "P")),
+            drawWithAuxOff("shi", "HSP", layoutAllowsStrokes = false).conditions())
     }
 }

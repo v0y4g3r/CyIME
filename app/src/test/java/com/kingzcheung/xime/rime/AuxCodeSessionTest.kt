@@ -28,8 +28,79 @@ class AuxCodeSessionTest {
         assertEquals(23, s.conditions().single().offset)
     }
 
-    /** 12-13（GitHub 991）：键盘上划的笔画、展开页笔画行走同一条条件，不打开补码态，后面的字母照常是拼音，退格一笔一笔退。 */
-    @Test fun swipedStrokesJoinTheSameConditionWithoutOpeningAux() {
+    /**
+     * 自动笔画筛选从头一个字往右筛（12-28）：落在段首（引擎的 `^`），不落在输入末尾。
+     * 第一个字定下来以后它就不再在编码里了，剩下的编码从下一个字开始，`^` 自然指向下一个字。
+     */
+    @Test fun swipedStrokesFilterTheFirstCharacter() {
+        val s = AuxCodeSession()
+        assertTrue(s.addStrokeFirst("zai", 'H'))
+        assertTrue(s.addStrokeFirst("zai", 'S'))
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "HS")), s.conditions())
+        assertEquals("^\tHS", s.spec { it })
+        assertEquals("辅 首一丨", s.label())
+        assertTrue("筛着段首：点候选要只定第一个字", s.hasFirstCodes())
+        // 同一串输入里接着划，还是筛这一个字。
+        assertTrue(s.addStrokeFirst("zai", 'P'))
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "HSP")), s.conditions())
+        // 一笔一笔退。
+        assertTrue(s.backspace("zai"))
+        assertEquals("HS", s.conditions().single().codes)
+        assertTrue(s.backspace("zai")); assertTrue(s.backspace("zai"))
+        assertTrue(s.isEmpty)
+        assertFalse("条件清掉了，点候选回到整句上屏", s.hasFirstCodes())
+        assertFalse("没东西可退时让引擎删拼音", s.backspace("zai"))
+        assertFalse(s.addStrokeFirst("", 'H'))
+        assertFalse("不是笔画", s.addStrokeFirst("zai", 'x'))
+    }
+
+    @Test fun firstConditionIsDroppedWhenTheInputChanges() {
+        // 段首按整串输入算（追加字母可能把 xi+an 并成 xian，字位会变），所以输入一变就丢。
+        val s = AuxCodeSession()
+        assertTrue(s.addStrokeFirst("zai", 'H'))
+        assertTrue(s.prune("zaitao"))
+        assertTrue(s.isEmpty)
+        // 同一串输入里反复划不受影响。
+        assertTrue(s.addStrokeFirst("zai", 'H'))
+        assertFalse(s.prune("zai"))
+        assertEquals("^\tH", s.spec { it })
+        // 上屏（输入为空）全部清掉。
+        assertTrue(s.prune(""))
+        assertTrue(s.isEmpty)
+    }
+
+    /** 两个落点可以共存：笔画筛段首，声调/形码补在当位置，各自退格。 */
+    @Test fun firstConditionCoexistsWithAnEndCondition() {
+        val s = AuxCodeSession()
+        assertTrue(s.addToneAtEnd("zai", '4'))
+        assertTrue(s.addStrokeFirst("zai", 'H'))
+        assertEquals(
+            listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "H"), AuxCodeSession.Condition(3, "4")),
+            s.conditions(),
+        )
+        assertEquals("^\tH\n3\t4", s.spec { it })
+        // 退格先退输入末尾那条，再退段首那条。
+        assertTrue(s.backspace("zai"))
+        assertEquals(listOf(AuxCodeSession.Condition(AuxCodeSession.FIRST, "H")), s.conditions())
+        assertTrue(s.backspace("zai"))
+        assertTrue(s.isEmpty)
+    }
+
+    /** 按「辅」显式补码仍落在当位置（输入末尾），不受从左往右的影响。 */
+    @Test fun explicitAuxStillSitsAtTheEndOfTheInput() {
+        val s = AuxCodeSession()
+        assertTrue(s.toggle("zaitao"))
+        assertTrue(s.addStrokeAtEnd("zaitao", 'P'))
+        assertTrue(s.isOpen)
+        assertEquals(listOf(AuxCodeSession.Condition(6, "P")), s.conditions())
+        // 开着「辅」时划的笔画也进那条，不跑去段首。
+        assertTrue(s.addStrokeFirst("zaitao", 'H'))
+        assertEquals(listOf(AuxCodeSession.Condition(6, "PH")), s.conditions())
+        assertFalse("段首条件没被创建", s.spec { it }.contains('^'))
+    }
+
+    /** 显式的「补到输入末尾」那条路径没变（12-13）：留给「辅」和声调/形码用，用例保底。 */
+    @Test fun addStrokeAtEndStillTargetsTheEndOfTheInput() {
         val s = AuxCodeSession()
         assertTrue(s.addStrokeAtEnd("zai", 'H'))
         assertTrue(s.addStrokeAtEnd("zai", 'S'))

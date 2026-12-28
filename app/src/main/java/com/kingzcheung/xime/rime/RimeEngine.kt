@@ -2425,6 +2425,39 @@ class RimeEngine {
         return true
     }
 
+    /**
+     * 笔画筛着第一个字时点候选（12-28）：**定这个词整个覆盖的那一段**，剩下的编码继续组句。
+     *
+     * 点「爆炸」就定「爆炸」两个字，下一个筛选目标自动落到后面的「yj」（盐）；不再是只定首字。
+     * 定字是**组合内确认**（已选定段留着）而不是上屏，所以 committedText 仍为空，
+     * 上层照旧当组句中的一次刷新走，不会进整句上屏/学习那条路。
+     *
+     * @param text 被点候选的文字；按它在编码里的结束位置 [row 6] 收窄光标。
+     * @return 定好了的处理结果；做不到（这个候选盖到整串编码末尾、或找不到它）时 null，调用方按原路径整句上屏。
+     */
+    internal fun settleCandidateAtRevision(text: String, revision: Long): RimeProcessResult? = locked {
+        if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
+        if (text.isEmpty()) return@locked null
+        val input = nativeGetInput().orEmpty()
+        val end = nativeInspectCandidates(SENTENCE_WORD_SEARCH)
+            .firstOrNull { it.getOrNull(0) == text }?.getOrNull(6)?.toIntOrNull() ?: return@locked null
+        // 这个候选一直盖到编码末尾：定它等于整句上屏，交给原路径。
+        if (end <= 0 || end >= input.length) return@locked null
+        // 光标收到它的末尾：菜单只剩这一段，选中的词才只吃这一段。
+        nativeSetCaret(end)
+        val target = nativeInspectCandidates(SENTENCE_WORD_SEARCH).firstOrNull { row ->
+            row.getOrNull(0) == text && row.getOrNull(6)?.toIntOrNull() == end
+        }?.getOrNull(4)?.toIntOrNull()
+        if (target == null || !nativeSelectCandidateByGlobalIndex(target)) {
+            nativeSetCaret(nativeGetInput().orEmpty().length)
+            return@locked null
+        }
+        candidateRevision.incrementAndGet()
+        // 选完把光标送回末尾，剩下的编码照常组句（和 Rime 自己的重选流程一致）。
+        nativeSetCaret(nativeGetInput().orEmpty().length)
+        withDisplayPreedit(nativeGetProcessResult(true))
+    }
+
     /** 当前候选里第一个文字是 [text] 的：全局序号、注释、在编码里的结束位置。须在锁内调用。 */
     private fun candidateSpan(text: String, limit: Int = SENTENCE_WORD_SEARCH): Triple<Int, String, Int>? =
         nativeInspectCandidates(limit).firstOrNull { it.getOrNull(0) == text }?.let { row ->

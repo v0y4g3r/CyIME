@@ -3948,6 +3948,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             null
         }
 
+        // 笔画筛着第一个字时点候选（12-28）：定这个词整个覆盖的那一段，其余编码继续组句。
+        // 点「爆炸」就定两个字，下一个筛选目标自动落到后面的编码；定字是组合内确认、不上屏，
+        // committedText 仍为空，所以不进下面整句上屏/学习的路径。
+        if (!isT9 && selectedCandidate != null && selectedCandidate.isNotEmpty() && auxCode.hasFirstCodes()) {
+            if (service.rimeEngine.settleCandidateAtRevision(selectedCandidate, revision) != null) {
+                auxCode.resetAfterSettle()
+                withEditor { service.updateUI() }
+                return
+            }
+        }
+
         // 在 RIME 真正 select/commit 之前，先同步通知 T9 控制器消费数字。
         // 控制器返回 true 表示输入序列已被该候选词完整消费，服务层应视为 full commit。
         // 传入候选文本用于 C++ (comment, text) 双条件精确定位（注释歧义防错码）。
