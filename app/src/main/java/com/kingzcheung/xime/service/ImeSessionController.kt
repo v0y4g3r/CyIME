@@ -182,6 +182,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     }
 
     private fun launchOmission(waiting: Unrefined, delayMs: Long, picked: Boolean = false, forSpace: Boolean = false) {
+        // 停顿补算已关（用户 01-01 决定）：停手后不再重排候选，避免首选在两三百毫秒后被换掉。
+        // 代价是长句首选准确率下降（仓库实测 14 键 78.5%→70.7%、双拼 81.6%→76.8%）。要恢复把这里删掉即可。
+        if (!REFINE_WHILE_PAUSED) return
         val state = waiting.state
         omissionJob = service.serviceScope.launch(Dispatchers.Main.immediate) {
             kotlinx.coroutines.delay(delayMs)
@@ -450,6 +453,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     }
 
     private companion object {
+        /** 停顿补算总开关（9 键整句、26 键全拼漏键/打反、词级整理都受它管）。 */
+        const val REFINE_WHILE_PAUSED = false
         const val SPACE_HOLD_MS = 600L
         const val PICKED_DELAY_MS = 30L
         const val T9_SPACE_WAIT_MS = 100L

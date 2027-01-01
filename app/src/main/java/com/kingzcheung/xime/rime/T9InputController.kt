@@ -56,6 +56,8 @@ class T9InputController(
         /** 比这短的多半是一两个词，等停下来再整理；再长的多半是整句，后台一算完就换上。 */
         private const val SHORT_DIGITS = 12
         /** 长的编码停这么久先问一次后台算好了没有；没好的话隔多久再问见 [com.kingzcheung.xime.service.OmissionPause.askAgainMs]。 */
+        /** 停顿补算总开关：false = 停手后不重排候选。 */
+        internal const val REFINE_WHILE_PAUSED = false
         private const val REFINE_FIRST_MS = 100L
         /** 一直没算好（模型读不出来）就不再问。 */
         private const val REFINE_GIVE_UP_MS = 4_000L
@@ -364,6 +366,8 @@ class T9InputController(
 
     private fun scheduleRefinement(revision: Long, generation: Long, admission: Long, epoch: Long,
                                    data: T9RefreshData, since: Long? = null, afterDelete: Boolean = false) {
+        // 停顿补算已关（用户 01-01 决定）：九键/合并键也不再在停手后重排候选。
+        if (!REFINE_WHILE_PAUSED) return
         refinementPoll?.let(mainHandler::removeCallbacks)
         val now = android.os.SystemClock.uptimeMillis()
         if (since != null && now - since >= REFINE_GIVE_UP_MS) return
