@@ -2968,14 +2968,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     }
                     publishUi {
                         val pendingEnglish = service.candidateState.value.pendingEnglishText
-                        val (filteredTexts, filteredComments) = if (capturedIsAscii) {
-                            val filtered = capturedCandidates.filterNot { candidate ->
-                                candidate.text.any { it.code in 0x4E00..0x9FFF }
-                            }
-                            filtered.map { it.text } to filtered.map { it.comment }
-                        } else {
-                            displayCandidates.map { it.text } to displayCandidates.map { it.comment }
-                        }
+                        // 候选栏显示哪些：和 applyComposition / updateUIWithResult 走同一条过滤。
+                        // 以前这里自己过滤，只做了 ASCII 剔汉字，漏掉 expandedOnly 那一类；
+                        // 同一次组合的另一条发布路径会把它滤掉，两条一前一后落地就是「候选忽然换了位置」。
+                        val bar = filterBarCandidates(
+                            displayCandidates, transformed?.actions ?: emptyList(), capturedIsAscii)
+                        val filteredTexts = bar.texts
+                        val filteredComments = bar.comments
                         // 秘密输入框（密码/终端）禁英文联想：联想会泄漏输入前缀，
                         // 回删替换也会破坏受限宿主的输入。NO_SUGGESTIONS 只是宿主
                         // 不要内联补全，候选栏联想仍提供（与退格/applyComposition 路径同口径）。
@@ -2989,7 +2988,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             isShowingRecentClipboard = false,
                             hasNextPage = capturedHasNext,
                             hasPrevPage = capturedHasPrev,
-                            candidateActions = transformed?.actions ?: emptyList()
+                            hasExpandedExtras = bar.hasExpandedExtras,
+                            candidateActions = bar.actions
                         )
                         if (capturedIsAscii != service.uiState.value.isAsciiMode) {
                             FileLogger.i(XimeInputMethodService.TAG, "keyRouter UI refresh: ascii ${service.uiState.value.isAsciiMode}->$capturedIsAscii")

@@ -8265,6 +8265,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 engineRevision = composition.engineRevision,
             )).orEmpty()
         } else emptyList()
+        // 同一次组合、同一份候选已经在屏幕上：不再重画。后台刷新要在别的线程重新算一遍变换与过滤，
+        // 和上一次发布只要有一处不同，用户看到的就是「候选位置忽然变了」（#候选位移）。
+        val shown = candidateState.value
+        val identical = transformed == null && injections.isEmpty() &&
+            composition.engineRevision == shown.engineRevision && composition.input == shown.engineInput &&
+            composition.candidates.size == shown.candidates.size &&
+            composition.candidates.withIndex().all { (i, candidate) ->
+                candidate.text == shown.candidates[i] &&
+                    candidate.comment == shown.candidateComments.getOrElse(i) { "" }
+            }
+        if (identical) return false
         return withContext(Dispatchers.Main) {
             if (!inputReadiness.accepts(admission) || uiState.value.inputSessionId != session ||
                 !rimeEngine.isCandidateRevisionCurrent(composition.engineRevision)) return@withContext false
