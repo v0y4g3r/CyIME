@@ -8251,6 +8251,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     private suspend fun publishComposition(admission: Long, session: Long): Boolean {
+        // 同一个编码已经在屏幕上：不要去读组合。
+        // readQueuedComposition() 该重算时就重新翻译一遍（revision +1），那一遍带着更完整的上下文，
+        // 打分会和按键当时不同——用户看到的就是「停手两三百毫秒后首选换人」（nlls 奶龙/白龙那次）。
+        val shownNow = candidateState.value
+        val engineInputNow = rimeEngine.getInput()
+        if (engineInputNow.isNotEmpty() && engineInputNow == shownNow.engineInput && shownNow.isComposing &&
+            uiState.value.inputSessionId == session &&
+            rimeEngine.isCandidateRevisionCurrent(shownNow.engineRevision)) return false
         val composition = rimeEngine.readQueuedComposition() ?: return false
         val transformed = if (composition.input.isNotEmpty()) candidateTransform.transform(
             inputText = composition.input, preedit = composition.preedit,
@@ -8265,17 +8273,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 engineRevision = composition.engineRevision,
             )).orEmpty()
         } else emptyList()
-        // 同一次组合、同一份候选已经在屏幕上：不再重画。后台刷新要在别的线程重新算一遍变换与过滤，
-        // 和上一次发布只要有一处不同，用户看到的就是「候选位置忽然变了」（#候选位移）。
-        val shown = candidateState.value
-        val identical = transformed == null && injections.isEmpty() &&
-            composition.engineRevision == shown.engineRevision && composition.input == shown.engineInput &&
-            composition.candidates.size == shown.candidates.size &&
-            composition.candidates.withIndex().all { (i, candidate) ->
-                candidate.text == shown.candidates[i] &&
-                    candidate.comment == shown.candidateComments.getOrElse(i) { "" }
-            }
-        if (identical) return false
         return withContext(Dispatchers.Main) {
             if (!inputReadiness.accepts(admission) || uiState.value.inputSessionId != session ||
                 !rimeEngine.isCandidateRevisionCurrent(composition.engineRevision)) return@withContext false
